@@ -34,7 +34,10 @@ namespace EmrValidation.Excel
 
         /// <summary>
         /// Nhiều mã cảnh báo trong cùng một file (VD WARN.DV01 và WARN.DV02): TONG_HOP có một dòng cho mỗi mã
-        /// (theo thứ tự <paramref name="cacMa"/>: mã, ý nghĩa), CHI_TIET chứa lỗi của tất cả các mã.
+        /// (theo thứ tự <paramref name="cacMa"/>: mã, ý nghĩa).
+        /// tachSheetTheoMa = false: một sheet CHI_TIET chứa lỗi của tất cả các mã.
+        /// tachSheetTheoMa = true : không có CHI_TIET; mỗi mã một sheet tên là mã đó (VD WARN.DV01),
+        ///                          mã không có lỗi thì không tạo sheet.
         /// </summary>
         public static string WriteNhieuMa(
             string excelFile,
@@ -44,7 +47,8 @@ namespace EmrValidation.Excel
             IList<KeyValuePair<string, string>> cacMa,
             string thongDiepOk,
             IList<string> headers,
-            Func<int, GiamDinhError, object[]> rowFn)
+            Func<int, GiamDinhError, object[]> rowFn,
+            bool tachSheetTheoMa = false)
         {
             var wb = new ClosedXML.Excel.XLWorkbook();
             string nowStr = XlKit.Now();
@@ -76,8 +80,37 @@ namespace EmrValidation.Excel
             if (so == 0) th.Message(ri + 2, 4, thongDiepOk);
             th.Finish(2);
 
-            // ===== CHI_TIET =====
-            var ct = new XlSheet(wb.Worksheets.Add("CHI_TIET"), headers);
+            // ===== CHI_TIET (hoặc mỗi mã một sheet) =====
+            if (!tachSheetTheoMa)
+            {
+                GhiChiTiet(wb, "CHI_TIET", errors, headers, rowFn);
+            }
+            else
+            {
+                foreach (KeyValuePair<string, string> ma in cacMa)
+                {
+                    var rieng = new List<GiamDinhError>();
+                    foreach (GiamDinhError e in errors)
+                        if (e.MaLyDo == ma.Key) rieng.Add(e);
+                    if (rieng.Count == 0) continue;
+                    GhiChiTiet(wb, ma.Key, rieng, headers, rowFn);
+                }
+            }
+
+            string outFile = XlKit.OutPath(excelFile, hauTo);
+            wb.SaveAs(outFile);
+            return outFile;
+        }
+
+        /// <summary>Ghi một sheet chi tiết: tiêu đề ở dòng 1, STT đánh lại từ 1 trong sheet.</summary>
+        private static void GhiChiTiet(
+            ClosedXML.Excel.XLWorkbook wb,
+            string tenSheet,
+            IList<GiamDinhError> errors,
+            IList<string> headers,
+            Func<int, GiamDinhError, object[]> rowFn)
+        {
+            var ct = new XlSheet(wb.Worksheets.Add(tenSheet), headers);
             for (int ci = 0; ci < headers.Count; ci++) ct.Header(1, ci + 1, headers[ci]);
 
             for (int idx = 1; idx <= errors.Count; idx++)
@@ -97,10 +130,6 @@ namespace EmrValidation.Excel
             }
             ct.Finish(1);
             ct.RowHeight(1, 28);
-
-            string outFile = XlKit.OutPath(excelFile, hauTo);
-            wb.SaveAs(outFile);
-            return outFile;
         }
     }
 }

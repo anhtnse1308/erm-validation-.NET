@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using EmrValidation.Core.BaoCao;
 using EmrValidation.Core.GiamDinh;
 using EmrValidation.Core.Models;
 using EmrValidation.Excel;
@@ -18,6 +20,7 @@ namespace EmrValidation.App
     ///   5. Sàng lọc mã đối tượng KCB       6. MA_MAY DVKT
     ///   7. VTYT kèm DVKT                   8. DVKT kèm ICD_REQ
     /// Nguồn file: [1] PATH_CHECK_XML.txt, [2] PATH_CHECK_XML_BQP.txt (5 dòng), [3] nhập tay.
+    /// Menu [4]: chỉ xuất BÁO CÁO CHI PHÍ BHYT (không chạy các bước kiểm tra).
     /// </summary>
     internal static class Program
     {
@@ -35,6 +38,7 @@ namespace EmrValidation.App
         private static string _danhMucVtytTxt = "";     // DM VTYT kèm DVKT
         private static string _danhMucIcdTxt = "";      // DM DVKT kèm ICD_REQ
         private static string _excelFile = "";          // file Excel BHYT
+        private static bool _chiBaoCaoChiPhi;           // true khi chọn menu [4]: chỉ xuất báo cáo chi phí
 
         private static int Main(string[] args)
         {
@@ -188,6 +192,8 @@ namespace EmrValidation.App
             }
 
             string excelFile = _excelFile;
+
+            if (_chiBaoCaoChiPhi) return ChayBaoCaoChiPhi(excelFile);
 
             // ============================================================
             // 1. Đọc + validate dữ liệu
@@ -419,6 +425,48 @@ namespace EmrValidation.App
             Console.WriteLine("  [1] BHYT thường        (đọc từ PATH_CHECK_XML.txt)");
             Console.WriteLine("  [2] BHYT Quân đội/QP  (đọc từ PATH_CHECK_XML_BQP.txt)");
             Console.WriteLine("  [3] Nhập tay");
+            Console.WriteLine("  [4] Chỉ xuất BÁO CÁO CHI PHÍ BHYT (không chạy các bước kiểm tra)");
+            Console.WriteLine();
+
+            while (true)
+            {
+                string chon = ReadLine("  Lựa chọn (1/2/3/4): ").Trim();
+                if (chon == "1")
+                {
+                    Console.WriteLine("\n  Đọc từ: " + PathTxtBhyt);
+                    DocFileTxt(PathTxtBhyt);
+                    return;
+                }
+                if (chon == "2")
+                {
+                    Console.WriteLine("\n  Đọc từ: " + PathTxtBqp);
+                    DocFileTxt(PathTxtBqp);
+                    return;
+                }
+                if (chon == "3")
+                {
+                    _excelFile = PromptPath("Nhập file Excel BHYT");
+                    _danhMucFile = PromptPath("Nhập file danh mục thuốc (Enter để bỏ qua)", false);
+                    return;
+                }
+                if (chon == "4")
+                {
+                    _chiBaoCaoChiPhi = true;
+                    ChonNguonFileBaoCao();
+                    return;
+                }
+                Console.WriteLine("  ❌ Vui lòng nhập 1, 2, 3 hoặc 4.");
+            }
+        }
+
+        /// <summary>Menu [4]: chọn nguồn file Excel cho báo cáo chi phí (chỉ cần file Excel BHYT).</summary>
+        private static void ChonNguonFileBaoCao()
+        {
+            Console.WriteLine();
+            Console.WriteLine("  BÁO CÁO CHI PHÍ BHYT - chọn nguồn file Excel:");
+            Console.WriteLine("  [1] BHYT thường        (đọc từ PATH_CHECK_XML.txt)");
+            Console.WriteLine("  [2] BHYT Quân đội/QP  (đọc từ PATH_CHECK_XML_BQP.txt)");
+            Console.WriteLine("  [3] Nhập tay");
             Console.WriteLine();
 
             while (true)
@@ -439,11 +487,63 @@ namespace EmrValidation.App
                 if (chon == "3")
                 {
                     _excelFile = PromptPath("Nhập file Excel BHYT");
-                    _danhMucFile = PromptPath("Nhập file danh mục thuốc (Enter để bỏ qua)", false);
                     return;
                 }
                 Console.WriteLine("  ❌ Vui lòng nhập 1, 2 hoặc 3.");
             }
+        }
+
+        /// <summary>
+        /// Menu [4]: chỉ đọc XML1, XML3 và xuất BÁO CÁO CHI PHÍ BHYT (sheet TONG_HOP và từng khoa).
+        /// </summary>
+        private static int ChayBaoCaoChiPhi(string excelFile)
+        {
+            Header("BÁO CÁO CHI PHÍ BHYT");
+            // Chỉ cần XML1 và XML3, không validate từng dòng để đọc nhanh hơn
+            ExcelReadResult data = ExcelService.ReadExcel(excelFile, new HashSet<string> { "XML1", "XML3" }, false);
+            Console.WriteLine("\nĐọc dữ liệu hoàn tất");
+
+            List<BhytBase> xml1;
+            List<BhytBase> xml3;
+            if (!data.AllObjects.TryGetValue("XML1", out xml1) || xml1.Count == 0)
+            {
+                Console.WriteLine("❌ Không có dữ liệu XML1, không thể lập báo cáo.");
+                return 1;
+            }
+            if (!data.AllObjects.TryGetValue("XML3", out xml3) || xml3.Count == 0)
+            {
+                xml3 = new List<BhytBase>();
+                Console.WriteLine("⚠️  Không có dữ liệu XML3: các chỉ tiêu dịch vụ, vật tư sẽ bằng 0.");
+            }
+
+            BaoCaoChiPhi bc = TinhBaoCaoChiPhi.Tinh(xml1, xml3);
+
+            Console.WriteLine("  XML1: " + bc.SoXml1 + " hồ sơ | XML3: " + bc.SoXml3 + " dòng");
+            Console.WriteLine("  Ngoại trú : " + bc.TongHop.NgoaiTruLuot + " lượt | " + FormatTien(bc.TongHop.NgoaiTruTien));
+            Console.WriteLine("  Nội trú   : " + bc.TongHop.NoiTruLuot + " lượt | " + FormatTien(bc.TongHop.NoiTruTien));
+            Console.WriteLine("  Tổng cộng : " + bc.TongHop.TongLuot + " lượt | " + FormatTien(bc.TongHop.TongTien));
+            if (bc.SoXml3KhongCoHoSo > 0)
+                Console.WriteLine("  ℹ️  " + bc.SoXml3KhongCoHoSo + " dòng XML3 có MA_LK không có trong XML1, đã bỏ qua.");
+            if (bc.SoXml1KhoaKbCc > 0 || bc.SoXml3KhoaKbCc > 0)
+                Console.WriteLine("  ℹ️  Khoa K01/K02 không đưa vào sheet nội trú (NT): " + bc.SoXml1KhoaKbCc + " hồ sơ XML1, " + bc.SoXml3KhoaKbCc + " dòng XML3.");
+            if (bc.Khac.CoDuLieu || bc.KhacNgoaiTru.CoDuLieu)
+                Console.WriteLine("  ⚠️  Có số liệu thuộc mã khoa ngoài danh mục, xem sheet KHACNT/KHACNGT.");
+
+            Console.WriteLine("\n✅ Excel báo cáo chi phí: " + BaoCaoChiPhiExcelWriter.Write(excelFile, bc));
+
+            Header("HOÀN TẤT");
+            for (int i = 5; i > 0; i--)
+            {
+                Console.WriteLine("Đóng sau " + i + " giây...");
+                Thread.Sleep(1000);
+            }
+            Console.WriteLine("Tạm biệt!");
+            return 0;
+        }
+
+        private static string FormatTien(double v)
+        {
+            return Math.Round(v, 2).ToString("#,##0.##", CultureInfo.InvariantCulture);
         }
 
         /// <summary>

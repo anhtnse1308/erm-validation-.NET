@@ -274,9 +274,10 @@ namespace EmrValidation.Rules
 
         /// <summary>
         /// Xuất kết quả: &lt;ten_goc&gt;[&lt;timestamp&gt;]_dvkt_icd.xlsx
-        /// TONG_HOP có 2 dòng (WARN.DV01, WARN.DV02); CHI_TIET: STT, ROW_EXCEL, MA_LK, MÃ CẢNH BÁO, MA_DICH_VU,
-        /// MA_KT_TT23, TEN_DVKT_TT23, TEN_DVKT_PDG, MA_BENH_CHINH, MA_BENH_KT,
-        /// ICD_REQ / ICD_NEG (DV01: ICD_REQ, DV02: ICD_NEG), MÃ BỆNH TRÙNG (chỉ DV02), MÔ TẢ.
+        /// TONG_HOP có 2 dòng (WARN.DV01, WARN.DV02). Không có sheet CHI_TIET: mỗi mã một sheet
+        /// (WARN.DV01, WARN.DV02), mã không có lỗi thì không tạo sheet. Cột mỗi sheet: STT, ROW_EXCEL, MA_LK,
+        /// MÃ CẢNH BÁO, MA_DICH_VU, MA_KT_TT23, TEN_DVKT_TT23, TEN_DVKT_PDG, MA_BENH_CHINH, MA_BENH_KT,
+        /// ICD_REQ / ICD_NEG (DV01: ICD_REQ, DV02: ICD_NEG), MÔ TẢ.
         /// </summary>
         public static string WriteExcel(string excelFile, IList<GiamDinhError> errors)
         {
@@ -293,14 +294,15 @@ namespace EmrValidation.Rules
                 },
                 "✓ Tất cả DVKT thuộc danh mục đều phù hợp với ICD_REQ và ICD_NEG.",
                 new[] { "STT", "ROW_EXCEL", "MA_LK", "MÃ CẢNH BÁO", "MA_DICH_VU", "MA_KT_TT23", "TEN_DVKT_TT23",
-                        "TEN_DVKT_PDG", "MA_BENH_CHINH", "MA_BENH_KT", "ICD_REQ / ICD_NEG", "MÃ BỆNH TRÙNG", "MÔ TẢ" },
+                        "TEN_DVKT_PDG", "MA_BENH_CHINH", "MA_BENH_KT", "ICD_REQ / ICD_NEG", "MÔ TẢ" },
                 (idx, e) =>
                 {
                     var v = (DvktIcdError)e;
                     return new object[] { idx, v.RowExcel, v.MaLk, v.MaLyDo, v.MaDichVu, v.MaKtTt23, v.TenDvktTt23,
                                           v.TenDvktPdg, v.MaBenhChinh, v.MaBenhKt,
-                                          v.MaLyDo == MaChongChiDinh ? v.IcdNeg : v.IcdReq, v.IcdTrung, v.MoTa };
-                });
+                                          v.MaLyDo == MaChongChiDinh ? v.IcdNeg : v.IcdReq, v.MoTa };
+                },
+                tachSheetTheoMa: true);
         }
     }
 }

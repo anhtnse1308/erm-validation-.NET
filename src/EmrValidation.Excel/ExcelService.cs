@@ -2,6 +2,9 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
+using System.Text;
+using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using EmrValidation.Core.Helpers;
 using EmrValidation.Core.Models;
@@ -40,17 +43,27 @@ namespace EmrValidation.Excel
         /// </summary>
         public static ExcelReadResult ReadExcel(string excelFile)
         {
+            return ReadExcel(excelFile, null, true);
+        }
+
+        /// <summary>
+        /// Như <see cref="ReadExcel(string)"/> nhưng chỉ đọc các sheet trong <paramref name="chiDocSheet"/>
+        /// (null = đọc hết) và cho phép bỏ qua validate từng dòng (validate = false thì Errors rỗng).
+        /// Dùng cho luồng chỉ cần vài sheet (VD báo cáo chi phí: XML1, XML3) để đọc nhanh hơn.
+        /// </summary>
+        public static ExcelReadResult ReadExcel(string excelFile, ICollection<string> chiDocSheet, bool validate)
+        {
             var result = new ExcelReadResult();
             var seen = new HashSet<string>();
 
-            // Mở chế độ chia sẻ để vẫn đọc được khi file đang mở trong Excel
-            using (var fs = new FileStream(excelFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (var wb = new XLWorkbook(fs))
+            using (XLWorkbook wb = MoWorkbook(excelFile))
             {
                 foreach (IXLWorksheet ws in wb.Worksheets)
                 {
                     Func<BhytBase> factory;
                     if (!SheetClassMap.Factories.TryGetValue(ws.Name, out factory))
+                        continue;
+                    if (chiDocSheet != null && !chiDocSheet.Contains(ws.Name))
                         continue;
 
                     // Chỉ đọc các cột có header trùng tên field của model
@@ -63,6 +76,8 @@ namespace EmrValidation.Excel
                         obj.LoadFrom(rowData.Value);
                         objects.Add(obj);
 
+                        if (!validate) continue;
+
                         foreach (string err in obj.Validate())
                         {
                             string line = string.Format("{0} - Row {1} - {2}", ws.Name, rowData.Key, err);
@@ -73,6 +88,145 @@ namespace EmrValidation.Excel
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// Mở file Excel: đọc vào bộ nhớ ở chế độ chia sẻ (vẫn đọc được khi file đang mở trong Excel),
+        /// bỏ autofilter trong BẢN SAO trong bộ nhớ rồi mới nạp vào ClosedXML. Lý do: ClosedXML 0.95.4 ném
+        /// NotSupportedException khi một cột autofilter trộn lọc thường và lọc theo nhóm ngày; autofilter
+        /// không ảnh hưởng dữ liệu ô. File gốc không bị thay đổi.
+        /// </summary>
+        internal static XLWorkbook MoWorkbook(string excelFile)
+        {
+            byte[] bytes;
+            using (var fs = new FileStream(excelFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                bytes = new byte[fs.Length];
+                int offset = 0;
+                while (offset < bytes.Length)
+                {
+                    int n = fs.Read(bytes, offset, bytes.Length - offset);
+                    if (n <= 0) break;
+                    offset += n;
+                }
+            }
+
+            byte[] sach;
+            try
+            {
+                sach = BoAutoFilter(bytes);
+            }
+            catch (InvalidDataException)
+            {
+                sach = bytes;   // không phải zip hợp lệ: để ClosedXML tự báo lỗi
+            }
+            return new XLWorkbook(new MemoryStream(sach));
+        }
+
+        private static readonly Regex AutoFilterRx = new Regex(
+            @"<(?:\w+:)?autoFilter\b[^>]*?/>|<(?:\w+:)?autoFilter\b[^>]*>.*?</(?:\w+:)?autoFilter>",
+            RegexOptions.Singleline | RegexOptions.Compiled);
+
+        /// <summary>
+        /// Bỏ autofilter của sheet (xl/worksheets/*.xml) và của table (xl/tables/*.xml) trong nội dung xlsx.
+        /// Chạy theo luồng, sheet lớn chỉ xử lý phần đuôi sau &lt;/sheetData&gt; nên rất nhanh.
+        /// </summary>
+        private static byte[] BoAutoFilter(byte[] bytes)
+        {
+            using (var dst = new MemoryStream())
+            {
+                using (var src = new MemoryStream(bytes))
+                using (var zin = new ZipArchive(src, ZipArchiveMode.Read))
+                using (var zout = new ZipArchive(dst, ZipArchiveMode.Create, true))
+                {
+                    foreach (ZipArchiveEntry entry in zin.Entries)
+                    {
+                        string name = entry.FullName;
+                        bool xml = name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
+                        bool sheet = xml && name.StartsWith("xl/worksheets/", StringComparison.OrdinalIgnoreCase);
+                        bool table = xml && name.StartsWith("xl/tables/", StringComparison.OrdinalIgnoreCase);
+
+                        ZipArchiveEntry o = zout.CreateEntry(name, CompressionLevel.Fastest);
+                        using (Stream si = entry.Open())
+                        using (Stream so = o.Open())
+                        {
+                            if (sheet)
+                            {
+                                CopyBoAutoFilterSheet(si, so);
+                            }
+                            else if (table)
+                            {
+                                var ms = new MemoryStream();
+                                si.CopyTo(ms);
+                                var utf8 = new UTF8Encoding(false);
+                                byte[] kq = utf8.GetBytes(AutoFilterRx.Replace(utf8.GetString(ms.ToArray()), ""));
+                                so.Write(kq, 0, kq.Length);
+                            }
+                            else
+                            {
+                                si.CopyTo(so);
+                            }
+                        }
+                    }
+                }
+                return dst.ToArray();
+            }
+        }
+
+        /// <summary>
+        /// Chép một sheet xml, chỉ giữ lại ~4-8MB cuối để bỏ autofilter (nằm sau &lt;/sheetData&gt;);
+        /// phần dữ liệu ô phía trước được chép nguyên.
+        /// </summary>
+        private static void CopyBoAutoFilterSheet(Stream si, Stream so)
+        {
+            const int Giu = 4 * 1024 * 1024;
+            var buf = new byte[1 << 20];
+            var giu = new MemoryStream();
+            bool daGhi = false;
+            int n;
+            while ((n = si.Read(buf, 0, buf.Length)) > 0)
+            {
+                giu.Write(buf, 0, n);
+                if (giu.Length > 2L * Giu)
+                {
+                    byte[] all = giu.ToArray();
+                    int ghi = all.Length - Giu;
+                    so.Write(all, 0, ghi);
+                    daGhi = true;
+                    giu = new MemoryStream();
+                    giu.Write(all, ghi, Giu);
+                }
+            }
+
+            byte[] tail = giu.ToArray();
+            int start = ViTriCuoi(tail, "</sheetData>");
+            if (start < 0) start = ViTriCuoi(tail, "<sheetData/>");
+            if (start < 0) start = daGhi ? tail.Length : 0;   // sheet nhỏ (chưa cắt) thì xử lý cả file
+
+            so.Write(tail, 0, start);
+            if (start < tail.Length)
+            {
+                var utf8 = new UTF8Encoding(false);
+                byte[] kq = utf8.GetBytes(AutoFilterRx.Replace(utf8.GetString(tail, start, tail.Length - start), ""));
+                so.Write(kq, 0, kq.Length);
+            }
+        }
+
+        /// <summary>Vị trí xuất hiện CUỐI của chuỗi ASCII trong mảng byte; -1 nếu không có.</summary>
+        private static int ViTriCuoi(byte[] hay, string needle)
+        {
+            byte[] nd = Encoding.ASCII.GetBytes(needle);
+            for (int i = hay.Length - nd.Length; i >= 0; i--)
+            {
+                if (hay[i] != nd[0]) continue;
+                bool ok = true;
+                for (int j = 1; j < nd.Length; j++)
+                {
+                    if (hay[i + j] != nd[j]) { ok = false; break; }
+                }
+                if (ok) return i;
+            }
+            return -1;
         }
 
         /// <summary>
@@ -165,11 +319,11 @@ namespace EmrValidation.Excel
                     case XLDataType.Boolean:
                         return cell.GetBoolean() ? "True" : "False";
                     default:
-                    {
-                        string text = cell.GetString() ?? "";
-                        // pandas coi "NA", "N/A", "NULL", "nan", "None"... là ô trống
-                        return applyNa && PandasNa.IsNa(text) ? "" : text;
-                    }
+                        {
+                            string text = cell.GetString() ?? "";
+                            // pandas coi "NA", "N/A", "NULL", "nan", "None"... là ô trống
+                            return applyNa && PandasNa.IsNa(text) ? "" : text;
+                        }
                 }
             }
             catch (Exception)
