@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using EmrValidation.Core.Helpers;
 using EmrValidation.Core.Models;
 
@@ -205,6 +206,9 @@ namespace EmrValidation.Core.BaoCao
         /// <summary>Ngoại trú: số liệu của các mã khoa ngoài danh mục (kể cả MA_KHOA trống).</summary>
         public BaoCaoKhoa KhacNgoaiTru = new BaoCaoKhoa(DanhMucKhoa.Khac, false);
 
+        /// <summary>Báo cáo cộng dồn: danh sách file báo cáo đã cộng (rỗng với báo cáo thường).</summary>
+        public readonly List<string> NguonCongDon = new List<string>();
+
         public int SoXml1;
         public int SoXml3;
 
@@ -231,37 +235,20 @@ namespace EmrValidation.Core.BaoCao
         /// </param>
         public static BaoCaoChiPhi Tinh(IEnumerable<BhytBase> xml1, IEnumerable<BhytBase> xml3)
         {
-            var bc = new BaoCaoChiPhi();
+            BaoCaoChiPhi bc = TaoTrong();
 
-            // Nội trú: 10 khoa (bỏ K01, K02)
             var khoaNoiTru = new Dictionary<string, BaoCaoKhoa>(StringComparer.OrdinalIgnoreCase);
-            foreach (KhoaInfo k in DanhMucKhoa.NoiTru)
-            {
-                var bk = new BaoCaoKhoa(k, true);
-                bc.Khoa.Add(bk);
-                khoaNoiTru[k.MaKhoa] = bk;
-            }
+            foreach (BaoCaoKhoa bk in bc.Khoa) khoaNoiTru[bk.Khoa.MaKhoa] = bk;
 
-            // Ngoại trú: đủ 12 khoa
             var khoaNgoaiTru = new Dictionary<string, BaoCaoKhoa>(StringComparer.OrdinalIgnoreCase);
-            foreach (KhoaInfo k in DanhMucKhoa.TatCa)
-            {
-                var bk = new BaoCaoKhoa(k, false);
-                bc.KhoaNgoaiTru.Add(bk);
-                khoaNgoaiTru[k.MaKhoa] = bk;
-            }
+            foreach (BaoCaoKhoa bk in bc.KhoaNgoaiTru) khoaNgoaiTru[bk.Khoa.MaKhoa] = bk;
 
-            // Các dòng ngoại trú theo MA_LOAI_KCB
-            var dong01 = TaoDong("01", "Khám bệnh (01)");
-            var dong08 = TaoDong("08", "Điều trị ngoại trú lọc máu (08)");
-            var dong02 = TaoDong("02", "Điều trị ngoại trú (phần lớn A4, có thể lấy theo khoa) (02)");
-            var dong05 = TaoDong("05", "Điều trị ngoại trú các bệnh dài ngày (05)");
-            var dongKhac = TaoDong("", "Khác (các mã loại KCB còn lại, khác 03)");
-            bc.TongHop.NgoaiTru.Add(dong01);
-            bc.TongHop.NgoaiTru.Add(dong08);
-            bc.TongHop.NgoaiTru.Add(dong02);
-            bc.TongHop.NgoaiTru.Add(dong05);
-            bc.TongHop.NgoaiTru.Add(dongKhac);
+            // Các dòng ngoại trú theo MA_LOAI_KCB (thứ tự do TaoTrong: 01, 08, 02, 05, Khác)
+            DongLoaiKcb dong01 = bc.TongHop.NgoaiTru[0];
+            DongLoaiKcb dong08 = bc.TongHop.NgoaiTru[1];
+            DongLoaiKcb dong02 = bc.TongHop.NgoaiTru[2];
+            DongLoaiKcb dong05 = bc.TongHop.NgoaiTru[3];
+            DongLoaiKcb dongKhac = bc.TongHop.NgoaiTru[4];
 
             // Ngoại trú 02 theo khoa: khóa là MaKhoa trong danh mục, "" là khoa ngoài danh mục
             var ngoaiTru02 = new Dictionary<string, DongTheoKhoa>(StringComparer.OrdinalIgnoreCase);
@@ -426,6 +413,24 @@ namespace EmrValidation.Core.BaoCao
                 bk.VtytKemPttt.Cong(sl, tien);
         }
 
+        /// <summary>
+        /// Báo cáo rỗng (mọi số bằng 0) với đầy đủ cấu trúc: 5 dòng ngoại trú, 10 khoa nội trú, 12 khoa ngoại trú.
+        /// Dùng làm khung cho Tinh, cho bộ đọc file báo cáo và cho cộng dồn.
+        /// </summary>
+        public static BaoCaoChiPhi TaoTrong()
+        {
+            var bc = new BaoCaoChiPhi();
+            foreach (KhoaInfo k in DanhMucKhoa.NoiTru) bc.Khoa.Add(new BaoCaoKhoa(k, true));
+            foreach (KhoaInfo k in DanhMucKhoa.TatCa) bc.KhoaNgoaiTru.Add(new BaoCaoKhoa(k, false));
+
+            bc.TongHop.NgoaiTru.Add(TaoDong("01", "Khám bệnh (01)"));
+            bc.TongHop.NgoaiTru.Add(TaoDong("08", "Điều trị ngoại trú lọc máu (08)"));
+            bc.TongHop.NgoaiTru.Add(TaoDong("02", "Điều trị ngoại trú (phần lớn A4, có thể lấy theo khoa) (02)"));
+            bc.TongHop.NgoaiTru.Add(TaoDong("05", "Điều trị ngoại trú các bệnh dài ngày (05)"));
+            bc.TongHop.NgoaiTru.Add(TaoDong("", "Khác (các mã loại KCB còn lại, khác 03)"));
+            return bc;
+        }
+
         private static DongLoaiKcb TaoDong(string ma, string noiDung)
         {
             return new DongLoaiKcb { Ma = ma, NoiDung = noiDung };
@@ -453,6 +458,76 @@ namespace EmrValidation.Core.BaoCao
             double? d = ParseHelper.ToFloat(value);
             if (!d.HasValue || double.IsNaN(d.Value) || double.IsInfinity(d.Value)) return 0;
             return d.Value;
+        }
+    }
+
+    /// <summary>Cộng dồn nhiều báo cáo chi phí (VD báo cáo từng tuần) thành một báo cáo.</summary>
+    public static class CongDonBaoCao
+    {
+        /// <summary>Cộng toàn bộ số liệu của <paramref name="nguon"/> vào <paramref name="dich"/>.</summary>
+        public static void Cong(BaoCaoChiPhi dich, BaoCaoChiPhi nguon)
+        {
+            // Phần I
+            for (int i = 0; i < dich.TongHop.NgoaiTru.Count; i++)
+            {
+                dich.TongHop.NgoaiTru[i].Luot += nguon.TongHop.NgoaiTru[i].Luot;
+                dich.TongHop.NgoaiTru[i].Tien += nguon.TongHop.NgoaiTru[i].Tien;
+            }
+            dich.TongHop.NoiTruLuot += nguon.TongHop.NoiTruLuot;
+            dich.TongHop.NoiTruTien += nguon.TongHop.NoiTruTien;
+
+            // Ngoại trú 02 theo khoa: gộp theo tên khoa, file nào thiếu khoa thì tính 0
+            foreach (DongTheoKhoa s in nguon.TongHop.NgoaiTru02TheoKhoa)
+            {
+                DongTheoKhoa d = dich.TongHop.NgoaiTru02TheoKhoa.FirstOrDefault(
+                    x => string.Equals(x.Ten, s.Ten, StringComparison.OrdinalIgnoreCase));
+                if (d == null)
+                {
+                    d = new DongTheoKhoa { Ten = s.Ten };
+                    dich.TongHop.NgoaiTru02TheoKhoa.Add(d);
+                }
+                d.Luot += s.Luot;
+                d.Tien += s.Tien;
+            }
+            List<DongTheoKhoa> sapXep = dich.TongHop.NgoaiTru02TheoKhoa.OrderBy(x => ThuTuKhoa(x.Ten)).ToList();
+            dich.TongHop.NgoaiTru02TheoKhoa.Clear();
+            dich.TongHop.NgoaiTru02TheoKhoa.AddRange(sapXep);
+
+            // Phần II: hai báo cáo cùng dựng từ TaoTrong nên cùng số khoa, cùng thứ tự
+            for (int i = 0; i < dich.Khoa.Count; i++) CongKhoa(dich.Khoa[i], nguon.Khoa[i]);
+            for (int i = 0; i < dich.KhoaNgoaiTru.Count; i++) CongKhoa(dich.KhoaNgoaiTru[i], nguon.KhoaNgoaiTru[i]);
+            CongKhoa(dich.Khac, nguon.Khac);
+            CongKhoa(dich.KhacNgoaiTru, nguon.KhacNgoaiTru);
+
+            dich.SoXml1 += nguon.SoXml1;
+            dich.SoXml3 += nguon.SoXml3;
+            dich.SoXml3KhongCoHoSo += nguon.SoXml3KhongCoHoSo;
+            dich.SoXml1KhoaKbCc += nguon.SoXml1KhoaKbCc;
+            dich.SoXml3KhoaKbCc += nguon.SoXml3KhoaKbCc;
+        }
+
+        private static void CongKhoa(BaoCaoKhoa d, BaoCaoKhoa s)
+        {
+            d.Luot += s.Luot;
+            d.TienThuoc += s.TienThuoc;
+            d.TongNgayDtri += s.TongNgayDtri;
+            d.XetNghiem.Cong(s.XetNghiem.SoLuong, s.XetNghiem.Tien);
+            d.CDHA.Cong(s.CDHA.SoLuong, s.CDHA.Tien);
+            d.CT.Cong(s.CT.SoLuong, s.CT.Tien);
+            d.MRI.Cong(s.MRI.SoLuong, s.MRI.Tien);
+            d.GiuongBenh.Cong(s.GiuongBenh.SoLuong, s.GiuongBenh.Tien);
+            d.ThuThuat.Cong(s.ThuThuat.SoLuong, s.ThuThuat.Tien);
+            d.PhauThuat.Cong(s.PhauThuat.SoLuong, s.PhauThuat.Tien);
+            d.VtytKemPttt.Cong(s.VtytKemPttt.SoLuong, s.VtytKemPttt.Tien);
+            d.MaNgoaiDanhMuc.UnionWith(s.MaNgoaiDanhMuc);
+        }
+
+        /// <summary>Thứ tự khoa theo danh mục; khoa ngoài danh mục ("Khác") ở cuối.</summary>
+        private static int ThuTuKhoa(string ten)
+        {
+            for (int i = 0; i < DanhMucKhoa.TatCa.Count; i++)
+                if (string.Equals(DanhMucKhoa.TatCa[i].Ten, ten, StringComparison.OrdinalIgnoreCase)) return i;
+            return int.MaxValue;
         }
     }
 }

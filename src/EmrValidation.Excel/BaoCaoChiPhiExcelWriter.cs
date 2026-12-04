@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using ClosedXML.Excel;
 using EmrValidation.Core.BaoCao;
@@ -21,6 +22,15 @@ namespace EmrValidation.Excel
 
         public static string Write(string excelFile, BaoCaoChiPhi bc)
         {
+            return Write(excelFile, bc, "bao_cao_chi_phi");
+        }
+
+        /// <summary>
+        /// Như trên nhưng đặt hậu tố tên file (VD "bao_cao_chi_phi_cong_don" cho báo cáo cộng dồn).
+        /// File xuất nằm cùng thư mục với <paramref name="excelFile"/>.
+        /// </summary>
+        public static string Write(string excelFile, BaoCaoChiPhi bc, string hauTo)
+        {
             var wb = new XLWorkbook();
             string now = XlKit.Now();
 
@@ -37,7 +47,7 @@ namespace EmrValidation.Excel
             if (bc.Khac.CoDuLieu) GhiKhoa(wb, bc.Khac, now);
             if (bc.KhacNgoaiTru.CoDuLieu) GhiKhoa(wb, bc.KhacNgoaiTru, now);
 
-            string outFile = XlKit.OutPath(excelFile, "bao_cao_chi_phi");
+            string outFile = XlKit.OutPath(excelFile, hauTo);
             wb.SaveAs(outFile);
             return outFile;
         }
@@ -87,9 +97,18 @@ namespace EmrValidation.Excel
             s.Note(r++, 4, "Sheet ...NT: nội trú (MA_LOAI_KCB sau cùng = 03), không gồm K01 (KB), K02 (CC).");
             s.Note(r++, 4, "Sheet ...NGT: ngoại trú (MA_LOAI_KCB sau cùng khác 03), gồm cả KB và CC.");
             s.Note(r++, 4, "Dòng XML3 tính theo hồ sơ (MA_LK) nội trú hoặc ngoại trú; mã khoa ngoài danh mục: KHACNT, KHACNGT.");
-            s.Note(r++, 4, string.Format(CultureInfo.InvariantCulture,
-                "XML1: {0} hồ sơ; XML3: {1} dòng ({2} dòng có MA_LK không có trong XML1 bị bỏ).",
-                bc.SoXml1, bc.SoXml3, bc.SoXml3KhongCoHoSo));
+            if (bc.NguonCongDon.Count > 0)
+            {
+                string ten = string.Join("; ", bc.NguonCongDon.Take(3).Select(f => Path.GetFileName(f)));
+                if (bc.NguonCongDon.Count > 3) ten += "; ...";
+                s.Note(r++, 4, "Cộng dồn từ " + bc.NguonCongDon.Count + " file: " + ten);
+            }
+            else
+            {
+                s.Note(r++, 4, string.Format(CultureInfo.InvariantCulture,
+                    "XML1: {0} hồ sơ; XML3: {1} dòng ({2} dòng có MA_LK không có trong XML1 bị bỏ).",
+                    bc.SoXml1, bc.SoXml3, bc.SoXml3KhongCoHoSo));
+            }
 
             s.Finish(2);
         }
@@ -119,13 +138,10 @@ namespace EmrValidation.Excel
             GhiSoLieu(s, ref r, "5", "Giường bệnh", k.GiuongBenh);
             GhiDong(s, r++, "5.1", "Tổng số ngày điều trị", k.TongNgayDtri, null, XlSheet.FillEven, XlFont.Data);
 
-            if (k.Khoa.LaKhoaNgoai)
-            {
-                GhiDong(s, r++, "", "Chỉ tiêu bổ sung đối với B1, B2, B3, B4", null, null, FillCha, XlFont.Bold);
-                GhiSoLieu(s, ref r, "6", "Thủ thuật", k.ThuThuat);
-                GhiSoLieu(s, ref r, "7", "Phẫu thuật", k.PhauThuat);
-                GhiSoLieu(s, ref r, "8", "Vật tư thanh toán kèm PTTT", k.VtytKemPttt);
-            }
+            GhiDong(s, r++, "", "Chỉ tiêu bổ sung", null, null, FillCha, XlFont.Bold);
+            GhiSoLieu(s, ref r, "6", "Thủ thuật", k.ThuThuat);
+            GhiSoLieu(s, ref r, "7", "Phẫu thuật", k.PhauThuat);
+            GhiSoLieu(s, ref r, "8", "Vật tư thanh toán kèm PTTT", k.VtytKemPttt);
 
             if (k.MaNgoaiDanhMuc.Count > 0)
             {

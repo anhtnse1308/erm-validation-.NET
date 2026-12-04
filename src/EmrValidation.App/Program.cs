@@ -21,6 +21,7 @@ namespace EmrValidation.App
     ///   7. VTYT kèm DVKT                   8. DVKT kèm ICD_REQ
     /// Nguồn file: [1] PATH_CHECK_XML.txt, [2] PATH_CHECK_XML_BQP.txt (5 dòng), [3] nhập tay.
     /// Menu [4]: chỉ xuất BÁO CÁO CHI PHÍ BHYT (không chạy các bước kiểm tra).
+    /// Menu [5]: CỘNG DỒN các báo cáo chi phí đã xuất (danh sách file đọc từ PATH_CONG_DON.txt).
     /// </summary>
     internal static class Program
     {
@@ -30,6 +31,7 @@ namespace EmrValidation.App
         private static readonly string BaseDir = AppDomain.CurrentDomain.BaseDirectory;
         private static readonly string PathTxtBhyt = Path.Combine(BaseDir, "PATH_CHECK_XML.txt");
         private static readonly string PathTxtBqp = Path.Combine(BaseDir, "PATH_CHECK_XML_BQP.txt");
+        private static readonly string PathTxtCongDon = Path.Combine(BaseDir, "PATH_CONG_DON.txt");
 
         // Đường dẫn các file theo nguồn đã chọn
         private static bool _tuFileTxt;                 // true khi đọc đường dẫn từ file txt (option 1/2)
@@ -39,10 +41,12 @@ namespace EmrValidation.App
         private static string _danhMucIcdTxt = "";      // DM DVKT kèm ICD_REQ
         private static string _excelFile = "";          // file Excel BHYT
         private static bool _chiBaoCaoChiPhi;           // true khi chọn menu [4]: chỉ xuất báo cáo chi phí
+        private static bool _chiCongDon;                // true khi chọn menu [5]: cộng dồn các báo cáo chi phí
 
         private static int Main(string[] args)
         {
             Console.OutputEncoding = new UTF8Encoding(false);   // UTF-8 không BOM
+            Console.InputEncoding = new UTF8Encoding(false);    // nhập đường dẫn có dấu tiếng Việt
             try
             {
                 return Run(args);
@@ -190,6 +194,8 @@ namespace EmrValidation.App
             {
                 ChonNguonFile();
             }
+
+            if (_chiCongDon) return ChayCongDon();
 
             string excelFile = _excelFile;
 
@@ -426,11 +432,12 @@ namespace EmrValidation.App
             Console.WriteLine("  [2] BHYT Quân đội/QP  (đọc từ PATH_CHECK_XML_BQP.txt)");
             Console.WriteLine("  [3] Nhập tay");
             Console.WriteLine("  [4] Chỉ xuất BÁO CÁO CHI PHÍ BHYT (không chạy các bước kiểm tra)");
+            Console.WriteLine("  [5] CỘNG DỒN các báo cáo chi phí đã xuất (đọc danh sách từ PATH_CONG_DON.txt)");
             Console.WriteLine();
 
             while (true)
             {
-                string chon = ReadLine("  Lựa chọn (1/2/3/4): ").Trim();
+                string chon = ReadLine("  Lựa chọn (1/2/3/4/5): ").Trim();
                 if (chon == "1")
                 {
                     Console.WriteLine("\n  Đọc từ: " + PathTxtBhyt);
@@ -455,7 +462,12 @@ namespace EmrValidation.App
                     ChonNguonFileBaoCao();
                     return;
                 }
-                Console.WriteLine("  ❌ Vui lòng nhập 1, 2, 3 hoặc 4.");
+                if (chon == "5")
+                {
+                    _chiCongDon = true;
+                    return;
+                }
+                Console.WriteLine("  ❌ Vui lòng nhập 1, 2, 3, 4 hoặc 5.");
             }
         }
 
@@ -539,6 +551,110 @@ namespace EmrValidation.App
             }
             Console.WriteLine("Tạm biệt!");
             return 0;
+        }
+
+        /// <summary>
+        /// Menu [5]: đọc danh sách file báo cáo chi phí từ PATH_CONG_DON.txt (mỗi dòng một file, đọc hết),
+        /// cộng dồn số liệu rồi xuất một báo cáo cùng bố cục.
+        /// </summary>
+        private static int ChayCongDon()
+        {
+            Header("CỘNG DỒN BÁO CÁO CHI PHÍ BHYT");
+            Console.WriteLine("  Đọc danh sách từ: " + PathTxtCongDon);
+            List<string> files = DocDanhSachFile(PathTxtCongDon);
+
+            BaoCaoChiPhi tong = TinhBaoCaoChiPhi.TaoTrong();
+            for (int i = 0; i < files.Count; i++)
+            {
+                Console.WriteLine("  [" + (i + 1) + "/" + files.Count + "] " + files[i]);
+                BaoCaoChiPhi bc;
+                try
+                {
+                    bc = BaoCaoChiPhiExcelReader.Read(files[i]);
+                }
+                catch (BaoCaoFormatException ex)
+                {
+                    Console.WriteLine("❌ File không đúng bố cục báo cáo chi phí: " + files[i]);
+                    Console.WriteLine("   " + ex.Message);
+                    return 1;
+                }
+                CongDonBaoCao.Cong(tong, bc);
+                tong.NguonCongDon.Add(files[i]);
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("  Ngoại trú : " + tong.TongHop.NgoaiTruLuot + " lượt | " + FormatTien(tong.TongHop.NgoaiTruTien));
+            Console.WriteLine("  Nội trú   : " + tong.TongHop.NoiTruLuot + " lượt | " + FormatTien(tong.TongHop.NoiTruTien));
+            Console.WriteLine("  Tổng cộng : " + tong.TongHop.TongLuot + " lượt | " + FormatTien(tong.TongHop.TongTien));
+
+            // File kết quả cùng thư mục với file đầu tiên; bỏ phần "[timestamp]_..." trong tên file đầu tiên
+            string folder = Path.GetDirectoryName(Path.GetFullPath(files[0]));
+            string ten = Path.GetFileNameWithoutExtension(files[0]);
+            int k = ten.IndexOf('[');
+            if (k > 0) ten = ten.Substring(0, k);
+            string goc = Path.Combine(folder, ten + ".xlsx");
+
+            Console.WriteLine("\n✅ Excel báo cáo cộng dồn: "
+                + BaoCaoChiPhiExcelWriter.Write(goc, tong, "bao_cao_chi_phi_cong_don"));
+
+            Header("HOÀN TẤT");
+            for (int i = 5; i > 0; i--)
+            {
+                Console.WriteLine("Đóng sau " + i + " giây...");
+                Thread.Sleep(1000);
+            }
+            Console.WriteLine("Tạm biệt!");
+            return 0;
+        }
+
+        /// <summary>
+        /// Đọc file txt danh sách: mỗi dòng một đường dẫn file báo cáo (bỏ dòng trống, bỏ dấu nháy), đọc hết file.
+        /// Dừng nếu không có dòng nào, có file không tồn tại hoặc một file xuất hiện hai lần (sẽ bị cộng hai lần).
+        /// </summary>
+        private static List<string> DocDanhSachFile(string pathTxt)
+        {
+            string[] raw;
+            try
+            {
+                raw = File.ReadAllLines(pathTxt, new UTF8Encoding(true, true));
+            }
+            catch (DecoderFallbackException)
+            {
+                raw = File.ReadAllLines(pathTxt, Encoding.GetEncoding(1252));
+            }
+            catch (FileNotFoundException)
+            {
+                Console.WriteLine("❌ Không tìm thấy file: " + pathTxt);
+                Console.WriteLine("   Mỗi dòng ghi đường dẫn một file báo cáo chi phí (xem PATH_CONG_DON.sample.txt).");
+                throw new UserAbort();
+            }
+
+            List<string> files = raw.Select(l => l.Trim().Trim('"').Trim()).Where(l => l.Length > 0).ToList();
+            if (files.Count == 0)
+            {
+                Console.WriteLine("❌ File txt chưa có đường dẫn nào: " + pathTxt);
+                throw new UserAbort();
+            }
+
+            List<string> thieu = files.Where(f => !File.Exists(f)).ToList();
+            if (thieu.Count > 0)
+            {
+                Console.WriteLine("❌ File không tồn tại:\n   " + string.Join("\n   ", thieu));
+                throw new UserAbort();
+            }
+
+            List<string> trung = files
+                .GroupBy(f => Path.GetFullPath(f), StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key)
+                .ToList();
+            if (trung.Count > 0)
+            {
+                Console.WriteLine("❌ File xuất hiện nhiều lần (sẽ bị cộng nhiều lần):\n   " + string.Join("\n   ", trung));
+                throw new UserAbort();
+            }
+
+            return files;
         }
 
         private static string FormatTien(double v)
