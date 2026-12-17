@@ -93,7 +93,8 @@ namespace EmrValidation.Excel
 
             // Ghi chú
             r++;
-            s.Note(r++, 4, "Hồ sơ có nhiều MA_LOAI_KCB hoặc MA_KHOA (cách nhau \";\"): lấy mã sau cùng.");
+            s.Note(r++, 4, "Nhiều MA_LOAI_KCB (cách nhau \";\"): lấy mã sau cùng. MA_KHOA ngoại trú và dòng XML3: lấy mã sau cùng.");
+            s.Note(r++, 4, "MA_KHOA hồ sơ nội trú (XML1): lấy khoa đầu tiên khác K01, K02 (VD K01;K19;K26 → K19).");
             s.Note(r++, 4, "Sheet ...NT: nội trú (MA_LOAI_KCB sau cùng = 03), không gồm K01 (KB), K02 (CC).");
             s.Note(r++, 4, "Sheet ...NGT: ngoại trú (MA_LOAI_KCB sau cùng khác 03), gồm cả KB và CC.");
             s.Note(r++, 4, "Dòng XML3 tính theo hồ sơ (MA_LK) nội trú hoặc ngoại trú; mã khoa ngoài danh mục: KHACNT, KHACNGT.");

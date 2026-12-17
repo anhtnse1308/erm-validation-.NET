@@ -118,10 +118,11 @@ namespace EmrValidation.Excel
                 string sname = g.Key.Replace(".", "_");
                 if (sname.Length > 31) sname = sname.Substring(0, 31);
 
-                // Riêng sheet WARN.DM07, WARN.DM08: thêm TEN_HOAT_CHAT, TEN_THUOC (từ file danh mục) sau MA_THUOC
-                bool coTenThuoc = g.Key == "WARN.DM07" || g.Key == "WARN.DM08";
-                string[] gHdrs = coTenThuoc
-                    ? new[] { "STT", "ROW_EXCEL", "MA_LK", "MA_THUOC", "TEN_HOAT_CHAT", "TEN_THUOC", "MO_TA" }
+                // Riêng sheet WARN.DM07, WARN.DM08 (ICD của thuốc): bố cục riêng
+                bool laIcd = g.Key == "WARN.DM07" || g.Key == "WARN.DM08";
+                string[] gHdrs = laIcd
+                    ? new[] { "STT", "ROW_EXCEL", "MA_LK", "MA_THUOC", "TEN_HOAT_CHAT", "TEN_THUOC",
+                              "MÃ BỆNH HIS", "MÃ BỆNH YÊU CẦU", "MÃ LỖI" }
                     : new[] { "STT", "ROW_EXCEL", "MA_LK", "MA_THUOC", "MO_TA" };
 
                 var gs = new XlSheet(wb.Worksheets.Add(sname), gHdrs);
@@ -136,20 +137,32 @@ namespace EmrValidation.Excel
                     gs.Cell(r, 2, err.RowExcel, fill, XlFont.Data, XlAlign.Center);
                     gs.Cell(r, 3, err.MaLk, fill);
                     gs.Cell(r, 4, err.MaDichVu, fill);
-                    if (coTenThuoc)
+                    if (laIcd)
                     {
-                        KeyValuePair<string, string> info = thongTinThuoc != null
-                            ? thongTinThuoc(err.MaDichVu)
-                            : new KeyValuePair<string, string>("", "");
-                        gs.Cell(r, 5, info.Key, fill);
-                        gs.Cell(r, 6, info.Value, fill);
-                        gs.Cell(r, 7, err.MoTa, fill, XlFont.Data, XlAlign.Top);
+                        // Tên thuốc, hoạt chất lấy từ lỗi (đã theo khóa ghép MA_THUOC + TEN_THUOC);
+                        // thiếu thì tra danh mục theo MA_THUOC
+                        string tenHc = err.TenHoatChat ?? "";
+                        string tenThuoc = err.TenThuoc ?? "";
+                        if ((tenHc.Length == 0 || tenThuoc.Length == 0) && thongTinThuoc != null)
+                        {
+                            KeyValuePair<string, string> info = thongTinThuoc(err.MaDichVu);
+                            if (tenHc.Length == 0) tenHc = info.Key;
+                            if (tenThuoc.Length == 0) tenThuoc = info.Value;
+                        }
+                        string maBenhHis = err.MaBenhHis ?? "";
+                        string maBenhYc = err.MaBenhYeuCau ?? "";
+                        gs.Cell(r, 5, tenHc, fill);
+                        gs.Cell(r, 6, tenThuoc, fill);
+                        gs.Cell(r, 7, maBenhHis, fill, XlFont.Data, XlAlign.Top);
+                        gs.Cell(r, 8, maBenhYc, fill, XlFont.Data, XlAlign.Top);
+                        gs.Cell(r, 9, g.Key == "WARN.DM07" ? "Thiếu mã bệnh chỉ định" : "Thuốc chống chỉ định", fill);
+                        gs.RowHeight(r, XlKit.RowHeightFor(maBenhYc.Length > maBenhHis.Length ? maBenhYc : maBenhHis, 25, 14));
                     }
                     else
                     {
                         gs.Cell(r, 5, err.MoTa, fill, XlFont.Data, XlAlign.Top);
+                        gs.RowHeight(r, XlKit.RowHeightFor(err.MoTa, 25, 14));
                     }
-                    gs.RowHeight(r, XlKit.RowHeightFor(err.MoTa, 25, 14));
                 }
                 gs.Finish(1);
                 gs.RowHeight(1, 28);

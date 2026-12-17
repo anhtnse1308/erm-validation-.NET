@@ -17,10 +17,17 @@
         public string CanCu { get; set; }
         /// <summary>Mã DVKT hoặc mã thuốc bị từ chối (nếu có).</summary>
         public string MaDichVu { get; set; }
-
+        /// <summary>Tên thuốc (XML2) - dùng cho sheet WARN.DM07, WARN.DM08.</summary>
+        public string TenThuoc { get; set; }
+        /// <summary>Tên hoạt chất (danh mục) - dùng cho sheet WARN.DM07, WARN.DM08.</summary>
+        public string TenHoatChat { get; set; }
+        /// <summary>Mã bệnh của hồ sơ trong HIS (XML1) - dùng cho sheet WARN.DM07, WARN.DM08.</summary>
+        public string MaBenhHis { get; set; }
+        /// <summary>Mã bệnh yêu cầu (ICD_REQ) hoặc chống chỉ định (ICD_NEG) trong danh mục thuốc.</summary>
+        public string MaBenhYeuCau { get; set; }
         public GiamDinhError()
         {
-            Sheet = ""; MaLk = ""; MaLyDo = ""; MoTa = ""; CanCu = ""; MaDichVu = "";
+            Sheet = ""; MaLk = ""; MaLyDo = ""; MoTa = ""; CanCu = ""; MaDichVu = ""; TenThuoc = ""; TenHoatChat = ""; MaBenhHis = ""; MaBenhYeuCau = "";
         }
     }
 }

@@ -20,6 +20,8 @@ namespace EmrValidation.Rules
     ///        đều không có mã nào khớp                          → WARN.DM07
     ///   T8 – MA_THUOC có ICD_NEG (chống chỉ định) và MA_BENH_CHINH hoặc
     ///        MA_BENH_KT có ít nhất 1 mã trùng ICD_NEG             → WARN.DM08
+    ///   T7, T8 chỉ so với các dòng danh mục cùng khóa ghép MA_THUOC + TEN_THUOC (cùng hoạt chất nhưng khác
+    ///   tên thuốc có thể có yêu cầu ICD khác nhau); không có dòng nào khớp khóa thì bỏ qua kiểm tra ICD.
     /// </summary>
     public class KiemTraThuocDanhMuc : GiamDinhBase
     {
@@ -29,6 +31,12 @@ namespace EmrValidation.Rules
         private const double DonGiaTolerancePct = 0.01;
 
         private readonly DanhMucThuocLoader _loader;
+
+        /// <summary>
+        /// Số dòng thuốc (XML2) có ICD_REQ/ICD_NEG trong danh mục theo MA_THUOC nhưng không khớp khóa ghép
+        /// MA_THUOC + TEN_THUOC, nên bị bỏ qua kiểm tra ICD (WARN.DM07, WARN.DM08). Tính lại sau mỗi lần Check.
+        /// </summary>
+        public int SoDongBoQuaIcd { get; private set; }
 
         public KiemTraThuocDanhMuc(DanhMucThuocLoader loader)
         {
@@ -54,6 +62,7 @@ namespace EmrValidation.Rules
         public override List<GiamDinhError> Check(IDictionary<string, List<BhytBase>> allObjects)
         {
             var errors = new List<GiamDinhError>();
+            SoDongBoQuaIcd = 0;
 
             // MA_LK → MA_BENH_CHINH, MA_LK → tập MA_BENH_KT (từ XML1)
             var xml1Map = new Dictionary<string, string>();
@@ -196,82 +205,95 @@ namespace EmrValidation.Rules
                     }
                 }
 
-                // T7 – ICD_REQ: MA_BENH_CHINH hoặc 1 mã bất kỳ trong MA_BENH_KT phải khớp tuyệt đối 1 trong các ICD yêu cầu
-                string icdReqRaw = string.Join(";",
-                    workingEntries.Where(e => e.IcdReq.Length > 0 && e.IcdReq.Trim().Length > 0).Select(e => e.IcdReq));
-                if (icdReqRaw.Length > 0)
+                // T7, T8 – ICD_REQ / ICD_NEG: chỉ lấy từ các dòng danh mục cùng khóa ghép MA_THUOC + TEN_THUOC
+                // (cùng hoạt chất nhưng khác tên thuốc có thể có yêu cầu ICD khác nhau).
+                if (!workingEntries.Any(e => e.IcdReq.Trim().Length > 0 || e.IcdNeg.Trim().Length > 0))
+                    continue;
+
+                string tenThuocGoc = (rec.GetValue("TEN_THUOC") ?? "").Trim();
+                string tenThuocNorm = Norm(tenThuocGoc);
+                List<DrugEntry> icdEntries = workingEntries.Where(e => Norm(e.TenThuoc) == tenThuocNorm).ToList();
+                if (icdEntries.Count == 0)
                 {
-                    // Tập ICD yêu cầu: split, trim, upper, bỏ rỗng
-                    var icdReqSet = new HashSet<string>();
-                    foreach (string x in icdReqRaw.Split(';'))
-                    {
-                        string t = x.Trim();
-                        if (t.Length > 0) icdReqSet.Add(t.ToUpperInvariant());
-                    }
+                    SoDongBoQuaIcd++;   // không khớp khóa ghép: không so sánh ICD
+                    continue;
+                }
 
-                    string maBenhChinh;
-                    if (!xml1Map.TryGetValue(maLk, out maBenhChinh)) maBenhChinh = "";
-                    HashSet<string> maBenhKtSet;
-                    if (!xml1KtMap.TryGetValue(maLk, out maBenhKtSet)) maBenhKtSet = new HashSet<string>();
+                string maBenhChinh;
+                if (!xml1Map.TryGetValue(maLk, out maBenhChinh)) maBenhChinh = "";
+                HashSet<string> maBenhKtSet;
+                if (!xml1KtMap.TryGetValue(maLk, out maBenhKtSet)) maBenhKtSet = new HashSet<string>();
 
-                    // Tập mã bệnh của hồ sơ = MA_BENH_CHINH + các mã MA_BENH_KT
-                    var icdHoSo = new HashSet<string>(maBenhKtSet);
-                    if (maBenhChinh.Length > 0) icdHoSo.Add(maBenhChinh);
+                // Tập mã bệnh của hồ sơ = MA_BENH_CHINH + các mã MA_BENH_KT
+                var icdHoSo = new HashSet<string>(maBenhKtSet);
+                if (maBenhChinh.Length > 0) icdHoSo.Add(maBenhChinh);
 
-                    // Hợp lệ nếu có ít nhất 1 mã của hồ sơ khớp 1 mã trong ICD_REQ
-                    if (icdReqSet.Count > 0 && !icdReqSet.Overlaps(icdHoSo))
-                    {
-                        string kt = Joined(maBenhKtSet.OrderBy(x => x, StringComparer.Ordinal));
-                        errors.Add(New(row, maLk, "WARN.DM07", maThuoc,
-                            $"Thuốc '{maThuoc}' yêu cầu MA_BENH_CHINH hoặc MA_BENH_KT " +
-                            $"có mã thuộc {{{Joined(icdReqSet.OrderBy(x => x, StringComparer.Ordinal))}}} " +
-                            $"nhưng MA_BENH_CHINH='{(maBenhChinh.Length > 0 ? maBenhChinh : "(trống)")}', " +
-                            $"MA_BENH_KT='{(kt.Length > 0 ? kt : "(trống)")}'. " +
-                            "So sánh tuyệt đối."));
-                    }
+                string kt = Joined(maBenhKtSet.OrderBy(x => x, StringComparer.Ordinal));
+                // Cột "MÃ BỆNH HIS": MA_BENH_CHINH trước, rồi các mã MA_BENH_KT
+                string maBenhHis = string.Join(";", new[] { maBenhChinh }.Concat(
+                    maBenhKtSet.OrderBy(x => x, StringComparer.Ordinal)).Where(x => x.Length > 0));
+                string tenHoatChat = icdEntries.Where(e => e.TenHoatChat.Length > 0)
+                    .Select(e => e.TenHoatChat).FirstOrDefault() ?? "";
+
+                // T7 – ICD_REQ: MA_BENH_CHINH hoặc 1 mã bất kỳ trong MA_BENH_KT phải khớp tuyệt đối 1 trong các ICD yêu cầu
+                HashSet<string> icdReqSet = TachIcd(icdEntries.Select(e => e.IcdReq));
+                if (icdReqSet.Count > 0 && !icdReqSet.Overlaps(icdHoSo))
+                {
+                    GiamDinhError loi = New(row, maLk, "WARN.DM07", maThuoc,
+                        $"Thuốc '{maThuoc}' ({tenThuocGoc}) yêu cầu MA_BENH_CHINH hoặc MA_BENH_KT " +
+                        $"có mã thuộc {{{Joined(icdReqSet.OrderBy(x => x, StringComparer.Ordinal))}}} " +
+                        $"nhưng MA_BENH_CHINH='{(maBenhChinh.Length > 0 ? maBenhChinh : "(trống)")}', " +
+                        $"MA_BENH_KT='{(kt.Length > 0 ? kt : "(trống)")}'. " +
+                        "So sánh tuyệt đối.");
+                    GanIcd(loi, tenThuocGoc, tenHoatChat, maBenhHis, icdReqSet);
+                    errors.Add(loi);
                 }
 
                 // T8 – ICD_NEG: chống chỉ định. Nếu MA_BENH_CHINH hoặc 1 mã bất kỳ trong MA_BENH_KT
                 //      trùng tuyệt đối 1 mã trong ICD_NEG thì báo lỗi (ngược với T7)
-                string icdNegRaw = string.Join(";",
-                    workingEntries.Where(e => e.IcdNeg.Length > 0 && e.IcdNeg.Trim().Length > 0).Select(e => e.IcdNeg));
-                if (icdNegRaw.Length > 0)
+                HashSet<string> icdNegSet = TachIcd(icdEntries.Select(e => e.IcdNeg));
+                var trung = new HashSet<string>(icdNegSet);
+                trung.IntersectWith(icdHoSo);
+                if (trung.Count > 0)
                 {
-                    // Tập ICD chống chỉ định: split, trim, upper, bỏ rỗng
-                    var icdNegSet = new HashSet<string>();
-                    foreach (string x in icdNegRaw.Split(';'))
-                    {
-                        string t = x.Trim();
-                        if (t.Length > 0) icdNegSet.Add(t.ToUpperInvariant());
-                    }
-
-                    string maBenhChinh;
-                    if (!xml1Map.TryGetValue(maLk, out maBenhChinh)) maBenhChinh = "";
-                    HashSet<string> maBenhKtSet;
-                    if (!xml1KtMap.TryGetValue(maLk, out maBenhKtSet)) maBenhKtSet = new HashSet<string>();
-
-                    // Tập mã bệnh của hồ sơ = MA_BENH_CHINH + các mã MA_BENH_KT
-                    var icdHoSo = new HashSet<string>(maBenhKtSet);
-                    if (maBenhChinh.Length > 0) icdHoSo.Add(maBenhChinh);
-
-                    // Các mã bệnh của hồ sơ trùng với ICD_NEG
-                    var trung = new HashSet<string>(icdNegSet);
-                    trung.IntersectWith(icdHoSo);
-                    if (trung.Count > 0)
-                    {
-                        string kt = Joined(maBenhKtSet.OrderBy(x => x, StringComparer.Ordinal));
-                        errors.Add(New(row, maLk, "WARN.DM08", maThuoc,
-                            $"Thuốc '{maThuoc}' chống chỉ định với mã bệnh " +
-                            $"{{{Joined(trung.OrderBy(x => x, StringComparer.Ordinal))}}} " +
-                            $"(ICD_NEG: {{{Joined(icdNegSet.OrderBy(x => x, StringComparer.Ordinal))}}}). " +
-                            $"Hồ sơ có MA_BENH_CHINH='{(maBenhChinh.Length > 0 ? maBenhChinh : "(trống)")}', " +
-                            $"MA_BENH_KT='{(kt.Length > 0 ? kt : "(trống)")}'. " +
-                            "So sánh tuyệt đối."));
-                    }
+                    GiamDinhError loi = New(row, maLk, "WARN.DM08", maThuoc,
+                        $"Thuốc '{maThuoc}' ({tenThuocGoc}) chống chỉ định với mã bệnh " +
+                        $"{{{Joined(trung.OrderBy(x => x, StringComparer.Ordinal))}}} " +
+                        $"(ICD_NEG: {{{Joined(icdNegSet.OrderBy(x => x, StringComparer.Ordinal))}}}). " +
+                        $"Hồ sơ có MA_BENH_CHINH='{(maBenhChinh.Length > 0 ? maBenhChinh : "(trống)")}', " +
+                        $"MA_BENH_KT='{(kt.Length > 0 ? kt : "(trống)")}'. " +
+                        "So sánh tuyệt đối.");
+                    GanIcd(loi, tenThuocGoc, tenHoatChat, maBenhHis, icdNegSet);
+                    errors.Add(loi);
                 }
             }
 
             return errors;
+        }
+
+        /// <summary>Tách các chuỗi ICD nhiều mã phân cách ";": trim, chữ hoa, bỏ rỗng, gộp thành một tập.</summary>
+        private static HashSet<string> TachIcd(IEnumerable<string> raws)
+        {
+            var set = new HashSet<string>();
+            foreach (string raw in raws)
+            {
+                foreach (string x in (raw ?? "").Split(';'))
+                {
+                    string t = x.Trim();
+                    if (t.Length > 0) set.Add(t.ToUpperInvariant());
+                }
+            }
+            return set;
+        }
+
+        /// <summary>Ghi thông tin để xuất sheet WARN.DM07, WARN.DM08: tên thuốc, hoạt chất, mã bệnh HIS, mã bệnh trong danh mục.</summary>
+        private static void GanIcd(GiamDinhError loi, string tenThuoc, string tenHoatChat, string maBenhHis,
+                                   IEnumerable<string> icdDanhMuc)
+        {
+            loi.TenThuoc = tenThuoc;
+            loi.TenHoatChat = tenHoatChat;
+            loi.MaBenhHis = maBenhHis;
+            loi.MaBenhYeuCau = string.Join(";", icdDanhMuc.OrderBy(x => x, StringComparer.Ordinal));
         }
 
         private static GiamDinhError New(SheetRow row, string maLk, string maLyDo, string maThuoc, string moTa)

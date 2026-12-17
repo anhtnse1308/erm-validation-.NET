@@ -274,18 +274,22 @@ namespace EmrValidation.Core.BaoCao
                     bc.TongHop.NoiTruTien += tBhtt;
                     noiTruLk.Add(lk);
 
+                    // Nội trú: khoa là mã ĐẦU TIÊN khác K01, K02 trong MA_KHOA (VD K01;K19;K26 → K19)
+                    bool chiKbCc;
+                    string khoaNt = KhoaNoiTru(r.MA_KHOA, out chiKbCc);
+
                     BaoCaoKhoa bk;
-                    if (khoaNoiTru.TryGetValue(khoa, out bk))
-                    {
-                        CongXml1(bk, r);
-                    }
-                    else if (DanhMucKhoa.LaKbCc(khoa))
+                    if (chiKbCc)
                     {
                         bc.SoXml1KhoaKbCc++;
                     }
+                    else if (khoaNoiTru.TryGetValue(khoaNt, out bk))
+                    {
+                        CongXml1(bk, r);
+                    }
                     else
                     {
-                        bc.Khac.MaNgoaiDanhMuc.Add(khoa.Length == 0 ? "(trống)" : khoa);
+                        bc.Khac.MaNgoaiDanhMuc.Add(khoaNt.Length == 0 ? "(trống)" : khoaNt);
                         CongXml1(bc.Khac, r);
                     }
                 }
@@ -434,6 +438,25 @@ namespace EmrValidation.Core.BaoCao
         private static DongLoaiKcb TaoDong(string ma, string noiDung)
         {
             return new DongLoaiKcb { Ma = ma, NoiDung = noiDung };
+        }
+
+        /// <summary>
+        /// Khoa của hồ sơ nội trú: mã ĐẦU TIÊN khác K01 và K02 trong chuỗi nhiều mã cách nhau ";"
+        /// (K02;K03 → K03; K01;K02;K19;K26 → K19). Trả về "" nếu không có mã nào; chiKbCc = true khi
+        /// có mã nhưng toàn là K01/K02 (không đưa vào báo cáo khoa nội trú).
+        /// </summary>
+        private static string KhoaNoiTru(string value, out bool chiKbCc)
+        {
+            bool coKbCc = false;
+            foreach (string ma in ParseHelper.SplitList(value))
+            {
+                if (ma.Length == 0) continue;
+                if (DanhMucKhoa.LaKbCc(ma)) { coKbCc = true; continue; }
+                chiKbCc = false;
+                return ma;
+            }
+            chiKbCc = coKbCc;
+            return "";
         }
 
         /// <summary>Mã sau cùng khác rỗng trong chuỗi nhiều mã cách nhau ";" (VD "01;03" → "03"); không có thì "".</summary>

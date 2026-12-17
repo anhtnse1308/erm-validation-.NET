@@ -268,7 +268,11 @@ namespace EmrValidation.App
                     }
                     else
                     {
-                        List<GiamDinhError> dmErrors = new KiemTraThuocDanhMuc(loader).Check(allObjects);
+                        var ktThuoc = new KiemTraThuocDanhMuc(loader);
+                        List<GiamDinhError> dmErrors = ktThuoc.Check(allObjects);
+                        if (ktThuoc.SoDongBoQuaIcd > 0)
+                            Console.WriteLine("  ℹ️  " + ktThuoc.SoDongBoQuaIcd + " dòng thuốc có ICD trong danh mục nhưng không khớp " +
+                                              "MA_THUOC + TEN_THUOC, đã bỏ qua kiểm tra ICD (DM07, DM08).");
 
                         var maMoTa = new Dictionary<string, string>
                         {
