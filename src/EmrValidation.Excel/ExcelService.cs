@@ -111,16 +111,68 @@ namespace EmrValidation.Excel
                 }
             }
 
-            byte[] sach;
+            // Chỉ chép lại zip để bỏ autofilter khi file có autofilter (kiểm tra nhanh, không giải nén sheet dữ liệu);
+            // file không có autofilter thì nạp thẳng.
+            byte[] dung = bytes;
+            bool daBo = false;
+            if (CoAutoFilter(bytes))
+            {
+                try
+                {
+                    dung = BoAutoFilter(bytes);
+                    daBo = true;
+                }
+                catch (InvalidDataException)
+                {
+                    dung = bytes;   // không phải zip hợp lệ: để ClosedXML tự báo lỗi
+                }
+            }
+
             try
             {
-                sach = BoAutoFilter(bytes);
+                return new XLWorkbook(new MemoryStream(dung));
+            }
+            catch (NotSupportedException e) when (!daBo && e.Message.IndexOf("autofilter", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                // Dự phòng: file có autofilter mà phép kiểm tra nhanh không thấy
+                return new XLWorkbook(new MemoryStream(BoAutoFilter(bytes)));
+            }
+        }
+
+        /// <summary>
+        /// Kiểm tra nhanh file xlsx có autofilter không, chỉ đọc xl/workbook.xml và xl/tables/*.xml (rất nhỏ):
+        /// sheet có autofilter thì Excel luôn ghi tên định nghĩa ẩn _xlnm._FilterDatabase vào workbook.xml;
+        /// autofilter của table nằm trong chính file table.
+        /// </summary>
+        private static bool CoAutoFilter(byte[] bytes)
+        {
+            try
+            {
+                using (var src = new MemoryStream(bytes))
+                using (var zin = new ZipArchive(src, ZipArchiveMode.Read))
+                {
+                    foreach (ZipArchiveEntry entry in zin.Entries)
+                    {
+                        string name = entry.FullName;
+                        bool workbook = name.Equals("xl/workbook.xml", StringComparison.OrdinalIgnoreCase);
+                        bool table = name.StartsWith("xl/tables/", StringComparison.OrdinalIgnoreCase)
+                                  && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
+                        if (!workbook && !table) continue;
+
+                        string text;
+                        using (var rd = new StreamReader(entry.Open(), Encoding.UTF8))
+                            text = rd.ReadToEnd();
+
+                        if (workbook && text.IndexOf("_FilterDatabase", StringComparison.Ordinal) >= 0) return true;
+                        if (table && text.IndexOf("autoFilter", StringComparison.Ordinal) >= 0) return true;
+                    }
+                }
+                return false;
             }
             catch (InvalidDataException)
             {
-                sach = bytes;   // không phải zip hợp lệ: để ClosedXML tự báo lỗi
+                return false;
             }
-            return new XLWorkbook(new MemoryStream(sach));
         }
 
         private static readonly Regex AutoFilterRx = new Regex(

@@ -48,8 +48,7 @@ namespace EmrValidation.Excel
         /// </summary>
         public static ExcelTable ReadFirstSheet(string path)
         {
-            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (var wb = new XLWorkbook(fs))
+            using (XLWorkbook wb = ExcelService.MoWorkbook(path))
             {
                 if (wb.Worksheets.Count == 0)
                     return new ExcelTable(new List<string>(), new List<IDictionary<string, string>>());

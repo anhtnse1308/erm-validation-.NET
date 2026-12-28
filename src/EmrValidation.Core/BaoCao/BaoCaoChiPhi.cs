@@ -120,7 +120,7 @@ namespace EmrValidation.Core.BaoCao
     /// <summary>Phần I: tổng hợp tiền BHYT chi trả và số lượt KCB toàn bệnh viện (nguồn XML1).</summary>
     public sealed class TongHopBenhVien
     {
-        /// <summary>Theo thứ tự: 01, 08, 02, 05, Khác (các mã còn lại, khác 03).</summary>
+        /// <summary>Theo thứ tự: 01, 08, 02, 05, Khác (các mã còn lại, khác 03 và 09).</summary>
         public readonly List<DongLoaiKcb> NgoaiTru = new List<DongLoaiKcb>();
 
         /// <summary>Điều trị ngoại trú (02) chia theo khoa; chỉ gồm khoa có lượt KCB.</summary>
@@ -151,7 +151,7 @@ namespace EmrValidation.Core.BaoCao
     {
         public KhoaInfo Khoa { get; private set; }
 
-        /// <summary>true: hồ sơ nội trú (loại KCB sau cùng = 03); false: hồ sơ ngoại trú (khác 03).</summary>
+        /// <summary>true: hồ sơ nội trú (loại KCB sau cùng = 03 hoặc 09); false: hồ sơ ngoại trú (khác 03 và 09).</summary>
         public bool NoiTru { get; private set; }
 
         // XML1 (Luot: lượt KCB nội trú hoặc lượt điều trị ngoại trú tùy NoiTru)
@@ -218,6 +218,9 @@ namespace EmrValidation.Core.BaoCao
         /// <summary>Nội trú: hồ sơ (XML1) và dòng XML3 thuộc khoa K01/K02, không đưa vào báo cáo khoa nội trú.</summary>
         public int SoXml1KhoaKbCc;
         public int SoXml3KhoaKbCc;
+
+        /// <summary>Dòng XML3 nội trú (không thuộc K02) không có MA_KHOA_RV trong XML7 nên tính theo MA_KHOA của dòng.</summary>
+        public int SoXml3NoiTruKhongCoKhoaRv;
     }
 
     /// <summary>
@@ -226,14 +229,23 @@ namespace EmrValidation.Core.BaoCao
     /// </summary>
     public static class TinhBaoCaoChiPhi
     {
-        private const string LoaiNoiTru = "03";
+        /// <summary>Loại KCB nội trú: 03 và 09.</summary>
+        private static bool LaNoiTru(string loai)
+        {
+            return loai == "03" || loai == "09";
+        }
 
         /// <param name="xml1">Các dòng XML1 (Bang1_TongHop).</param>
         /// <param name="xml3">
         /// Các dòng XML3 (Bang3_DVKT_VTYT). Mỗi dòng được tính vào nội trú hoặc ngoại trú theo hồ sơ (MA_LK)
         /// trong XML1; MA_LK không có trong XML1 thì bỏ.
         /// </param>
-        public static BaoCaoChiPhi Tinh(IEnumerable<BhytBase> xml1, IEnumerable<BhytBase> xml3)
+        /// <param name="xml7">
+        /// Các dòng XML7 (Bang7_GiayRaVien), có thể null. Chi phí nội trú ở XML3 (trừ dòng thuộc khoa K02) được tính
+        /// cho khoa ra viện MA_KHOA_RV của hồ sơ trong XML7; hồ sơ không có MA_KHOA_RV thì giữ MA_KHOA của dòng XML3.
+        /// </param>
+        public static BaoCaoChiPhi Tinh(IEnumerable<BhytBase> xml1, IEnumerable<BhytBase> xml3,
+                                        IEnumerable<BhytBase> xml7 = null)
         {
             BaoCaoChiPhi bc = TaoTrong();
 
@@ -268,7 +280,7 @@ namespace EmrValidation.Core.BaoCao
                 string khoa = MaCuoi(r.MA_KHOA);
                 double tBhtt = So(r.T_BHTT);
 
-                if (loai == LoaiNoiTru)
+                if (LaNoiTru(loai))
                 {
                     bc.TongHop.NoiTruLuot++;
                     bc.TongHop.NoiTruTien += tBhtt;
@@ -342,6 +354,21 @@ namespace EmrValidation.Core.BaoCao
             DongTheoKhoa dkKhac;
             if (ngoaiTru02.TryGetValue("", out dkKhac)) bc.TongHop.NgoaiTru02TheoKhoa.Add(dkKhac);
 
+            // ---------------- XML7: MA_LK → MA_KHOA_RV (khoa ra viện) ----------------
+            var khoaRvTheoLk = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (xml7 != null)
+            {
+                foreach (BhytBase b in xml7)
+                {
+                    var r = b as Bang7_GiayRaVien;
+                    if (r == null) continue;
+                    string rv = (r.MA_KHOA_RV ?? "").Trim();
+                    if (rv.Length == 0) continue;
+                    string lk = (r.MA_LK ?? "").Trim();
+                    if (!khoaRvTheoLk.ContainsKey(lk)) khoaRvTheoLk[lk] = rv;   // nhiều dòng cùng MA_LK: lấy dòng đầu có MA_KHOA_RV
+                }
+            }
+
             // ---------------- XML3 ----------------
             foreach (BhytBase b in xml3)
             {
@@ -361,15 +388,33 @@ namespace EmrValidation.Core.BaoCao
                 BaoCaoKhoa bk;
                 if (noiTru)
                 {
-                    if (!khoaNoiTru.TryGetValue(khoa, out bk))
+                    // Chi phí nội trú: trừ dòng thuộc khoa K02, tính cho khoa ra viện (XML7 MA_KHOA_RV, lấy mã đầu tiên
+                    // khác K01, K02). Hồ sơ không có MA_KHOA_RV thì giữ MA_KHOA của dòng XML3.
+                    string khoaTinh = khoa;
+                    if (!khoa.Equals("K02", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (DanhMucKhoa.LaKbCc(khoa))
+                        string rv;
+                        string khoaRv = "";
+                        bool chiKbCcRv = false;
+                        if (khoaRvTheoLk.TryGetValue(lk, out rv)) khoaRv = KhoaNoiTru(rv, out chiKbCcRv);
+                        if (chiKbCcRv)
+                        {
+                            bc.SoXml3KhoaKbCc++;
+                            continue;
+                        }
+                        if (khoaRv.Length > 0) khoaTinh = khoaRv;
+                        else bc.SoXml3NoiTruKhongCoKhoaRv++;
+                    }
+
+                    if (!khoaNoiTru.TryGetValue(khoaTinh, out bk))
+                    {
+                        if (DanhMucKhoa.LaKbCc(khoaTinh))
                         {
                             bc.SoXml3KhoaKbCc++;
                             continue;
                         }
                         bk = bc.Khac;
-                        bk.MaNgoaiDanhMuc.Add(khoa.Length == 0 ? "(trống)" : khoa);
+                        bk.MaNgoaiDanhMuc.Add(khoaTinh.Length == 0 ? "(trống)" : khoaTinh);
                     }
                 }
                 else
@@ -431,7 +476,7 @@ namespace EmrValidation.Core.BaoCao
             bc.TongHop.NgoaiTru.Add(TaoDong("08", "Điều trị ngoại trú lọc máu (08)"));
             bc.TongHop.NgoaiTru.Add(TaoDong("02", "Điều trị ngoại trú (phần lớn A4, có thể lấy theo khoa) (02)"));
             bc.TongHop.NgoaiTru.Add(TaoDong("05", "Điều trị ngoại trú các bệnh dài ngày (05)"));
-            bc.TongHop.NgoaiTru.Add(TaoDong("", "Khác (các mã loại KCB còn lại, khác 03)"));
+            bc.TongHop.NgoaiTru.Add(TaoDong("", "Khác (các mã loại KCB còn lại, khác 03 và 09)"));
             return bc;
         }
 

@@ -81,7 +81,8 @@ namespace EmrValidation.Excel
                 {
                     int idx = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) - 1;
                     DongLoaiKcb d = th.NgoaiTru[idx];
-                    if (!string.Equals(noiDung, d.NoiDung, StringComparison.OrdinalIgnoreCase))
+                    // Dòng 1.5 (Khác) bỏ qua so tên: file xuất bản cũ ghi "khác 03", bản mới ghi "khác 03 và 09"
+                    if (idx != 4 && !string.Equals(noiDung, d.NoiDung, StringComparison.OrdinalIgnoreCase))
                         throw new BaoCaoFormatException(string.Format(
                             "Sheet TONG_HOP, dòng {0}: STT {1} phải là \"{2}\" nhưng file ghi \"{3}\".",
                             r, stt, d.NoiDung, noiDung));

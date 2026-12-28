@@ -22,6 +22,7 @@ namespace EmrValidation.App
     /// Nguồn file: [1] PATH_CHECK_XML.txt, [2] PATH_CHECK_XML_BQP.txt (5 dòng), [3] nhập tay.
     /// Menu [4]: chỉ xuất BÁO CÁO CHI PHÍ BHYT (không chạy các bước kiểm tra).
     /// Menu [5]: CỘNG DỒN các báo cáo chi phí đã xuất (danh sách file đọc từ PATH_CONG_DON.txt).
+    /// Menu [6]: BÁO CÁO CHI PHÍ theo LOẠI HÌNH KCB và MỨC HƯỞNG (nhập bộ lọc khi chạy).
     /// </summary>
     internal static class Program
     {
@@ -42,6 +43,7 @@ namespace EmrValidation.App
         private static string _excelFile = "";          // file Excel BHYT
         private static bool _chiBaoCaoChiPhi;           // true khi chọn menu [4]: chỉ xuất báo cáo chi phí
         private static bool _chiCongDon;                // true khi chọn menu [5]: cộng dồn các báo cáo chi phí
+        private static bool _chiMucHuong;               // true khi chọn menu [6]: báo cáo theo loại hình KCB và mức hưởng
 
         private static int Main(string[] args)
         {
@@ -200,6 +202,7 @@ namespace EmrValidation.App
             string excelFile = _excelFile;
 
             if (_chiBaoCaoChiPhi) return ChayBaoCaoChiPhi(excelFile);
+            if (_chiMucHuong) return ChayBaoCaoMucHuong(excelFile);
 
             // ============================================================
             // 1. Đọc + validate dữ liệu
@@ -437,11 +440,12 @@ namespace EmrValidation.App
             Console.WriteLine("  [3] Nhập tay");
             Console.WriteLine("  [4] Chỉ xuất BÁO CÁO CHI PHÍ BHYT (không chạy các bước kiểm tra)");
             Console.WriteLine("  [5] CỘNG DỒN các báo cáo chi phí đã xuất (đọc danh sách từ PATH_CONG_DON.txt)");
+            Console.WriteLine("  [6] Báo cáo chi phí theo LOẠI HÌNH KCB và MỨC HƯỞNG");
             Console.WriteLine();
 
             while (true)
             {
-                string chon = ReadLine("  Lựa chọn (1/2/3/4/5): ").Trim();
+                string chon = ReadLine("  Lựa chọn (1/2/3/4/5/6): ").Trim();
                 if (chon == "1")
                 {
                     Console.WriteLine("\n  Đọc từ: " + PathTxtBhyt);
@@ -471,7 +475,13 @@ namespace EmrValidation.App
                     _chiCongDon = true;
                     return;
                 }
-                Console.WriteLine("  ❌ Vui lòng nhập 1, 2, 3, 4 hoặc 5.");
+                if (chon == "6")
+                {
+                    _chiMucHuong = true;
+                    ChonNguonFileBaoCao();
+                    return;
+                }
+                Console.WriteLine("  ❌ Vui lòng nhập 1, 2, 3, 4, 5 hoặc 6.");
             }
         }
 
@@ -515,12 +525,13 @@ namespace EmrValidation.App
         private static int ChayBaoCaoChiPhi(string excelFile)
         {
             Header("BÁO CÁO CHI PHÍ BHYT");
-            // Chỉ cần XML1 và XML3, không validate từng dòng để đọc nhanh hơn
-            ExcelReadResult data = ExcelService.ReadExcel(excelFile, new HashSet<string> { "XML1", "XML3" }, false);
+            // Chỉ cần XML1, XML3 và XML7 (khoa ra viện), không validate từng dòng để đọc nhanh hơn
+            ExcelReadResult data = ExcelService.ReadExcel(excelFile, new HashSet<string> { "XML1", "XML3", "XML7" }, false);
             Console.WriteLine("\nĐọc dữ liệu hoàn tất");
 
             List<BhytBase> xml1;
             List<BhytBase> xml3;
+            List<BhytBase> xml7;
             if (!data.AllObjects.TryGetValue("XML1", out xml1) || xml1.Count == 0)
             {
                 Console.WriteLine("❌ Không có dữ liệu XML1, không thể lập báo cáo.");
@@ -531,10 +542,17 @@ namespace EmrValidation.App
                 xml3 = new List<BhytBase>();
                 Console.WriteLine("⚠️  Không có dữ liệu XML3: các chỉ tiêu dịch vụ, vật tư sẽ bằng 0.");
             }
+            if (!data.AllObjects.TryGetValue("XML7", out xml7) || xml7.Count == 0)
+            {
+                xml7 = new List<BhytBase>();
+                Console.WriteLine("⚠️  Không có dữ liệu XML7: chi phí nội trú (XML3) tính theo MA_KHOA của từng dòng.");
+            }
 
-            BaoCaoChiPhi bc = TinhBaoCaoChiPhi.Tinh(xml1, xml3);
+            BaoCaoChiPhi bc = TinhBaoCaoChiPhi.Tinh(xml1, xml3, xml7);
 
             Console.WriteLine("  XML1: " + bc.SoXml1 + " hồ sơ | XML3: " + bc.SoXml3 + " dòng");
+            if (bc.SoXml3NoiTruKhongCoKhoaRv > 0)
+                Console.WriteLine("  ℹ️  " + bc.SoXml3NoiTruKhongCoKhoaRv + " dòng XML3 nội trú không có MA_KHOA_RV (XML7), đã tính theo MA_KHOA của dòng.");
             Console.WriteLine("  Ngoại trú : " + bc.TongHop.NgoaiTruLuot + " lượt | " + FormatTien(bc.TongHop.NgoaiTruTien));
             Console.WriteLine("  Nội trú   : " + bc.TongHop.NoiTruLuot + " lượt | " + FormatTien(bc.TongHop.NoiTruTien));
             Console.WriteLine("  Tổng cộng : " + bc.TongHop.TongLuot + " lượt | " + FormatTien(bc.TongHop.TongTien));
@@ -659,6 +677,87 @@ namespace EmrValidation.App
             }
 
             return files;
+        }
+
+        /// <summary>
+        /// Menu [6]: nhập loại hình KCB và mức hưởng, đọc XML1, XML3 rồi xuất báo cáo chi phí theo nhóm
+        /// (loại hình KCB x điều kiện mức hưởng), gộp trong một file.
+        /// </summary>
+        private static int ChayBaoCaoMucHuong(string excelFile)
+        {
+            Header("BÁO CÁO CHI PHÍ THEO LOẠI HÌNH KCB VÀ MỨC HƯỞNG");
+
+            List<string> loaiHinh;
+            DieuKienMucHuong mucHuong;
+            NhapBoLocMucHuong(out loaiHinh, out mucHuong);
+
+            ExcelReadResult data = ExcelService.ReadExcel(excelFile, new HashSet<string> { "XML1", "XML3" }, false);
+            Console.WriteLine("\nĐọc dữ liệu hoàn tất");
+
+            List<BhytBase> xml1;
+            List<BhytBase> xml3;
+            if (!data.AllObjects.TryGetValue("XML1", out xml1) || xml1.Count == 0)
+            {
+                Console.WriteLine("❌ Không có dữ liệu XML1, không thể lập báo cáo.");
+                return 1;
+            }
+            if (!data.AllObjects.TryGetValue("XML3", out xml3) || xml3.Count == 0)
+            {
+                xml3 = new List<BhytBase>();
+                Console.WriteLine("⚠️  Không có dữ liệu XML3: các chỉ tiêu dịch vụ, vật tư sẽ bằng 0.");
+            }
+
+            BaoCaoMucHuong bc = TinhBaoCaoMucHuong.Tinh(xml1, xml3, loaiHinh, mucHuong);
+
+            Console.WriteLine("  XML1: " + bc.SoXml1 + " hồ sơ | XML3: " + xml3.Count + " dòng");
+            foreach (NhomMucHuong n in bc.Nhom)
+                Console.WriteLine("  " + n.TieuDe + " : " + n.Luot + " lượt | " + FormatTien(n.TienBhtt));
+            if (bc.SoXml1KhongTinhDuocMucHuong > 0)
+                Console.WriteLine("  ℹ️  " + bc.SoXml1KhongTinhDuocMucHuong +
+                                  " hồ sơ có T_TONGCHI_BH bằng 0 hoặc trống, không tính được mức hưởng nên đã bị loại.");
+
+            Console.WriteLine("\n✅ Excel báo cáo theo loại hình KCB và mức hưởng: "
+                + BaoCaoMucHuongExcelWriter.Write(excelFile, bc));
+
+            Header("HOÀN TẤT");
+            for (int i = 5; i > 0; i--)
+            {
+                Console.WriteLine("Đóng sau " + i + " giây...");
+                Thread.Sleep(1000);
+            }
+            Console.WriteLine("Tạm biệt!");
+            return 0;
+        }
+
+        /// <summary>Nhập loại hình KCB và điều kiện mức hưởng; điều kiện sai cách ghi thì báo và nhập lại.</summary>
+        private static void NhapBoLocMucHuong(out List<string> loaiHinh, out DieuKienMucHuong mucHuong)
+        {
+            Console.WriteLine();
+            Console.WriteLine("  Loại hình KCB: nhập các mã MA_LOAI_KCB cách nhau \";\" (VD 01;02;03). Để trống = tất cả loại hình.");
+            Console.WriteLine();
+            Console.WriteLine("  Mức hưởng (%) = T_BHTT / T_TONGCHI_BH x 100. Cách ghi điều kiện:");
+            Console.WriteLine("     >=80   <=80   >80   <80   =95 (hoặc 95)   : một điều kiện");
+            Console.WriteLine("     \",\" là VÀ     VD >=50,<=80      : từ 50 đến 80");
+            Console.WriteLine("     \";\" là HOẶC   VD >=50,<=80;95   : từ 50 đến 80 hoặc bằng 95");
+            Console.WriteLine("     Số thập phân dùng dấu \".\" (VD 79.5). Để trống = mọi mức hưởng.");
+            Console.WriteLine("  Mỗi nhóm (loại hình x điều kiện mức hưởng) là một cột trong báo cáo.");
+            Console.WriteLine();
+
+            loaiHinh = TinhBaoCaoMucHuong.ChuanHoaLoaiHinh(ReadLine("  Loại hình KCB: "));
+
+            while (true)
+            {
+                string s = ReadLine("  Mức hưởng (%): ");
+                try
+                {
+                    mucHuong = DieuKienMucHuong.Parse(s);
+                    return;
+                }
+                catch (FormatException ex)
+                {
+                    Console.WriteLine("  ❌ " + ex.Message);
+                }
+            }
         }
 
         private static string FormatTien(double v)

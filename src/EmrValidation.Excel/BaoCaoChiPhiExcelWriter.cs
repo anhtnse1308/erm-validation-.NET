@@ -86,7 +86,7 @@ namespace EmrValidation.Excel
             }
 
             // 2. Nội trú
-            GhiDong(s, r++, "2", "Nội trú (03)", th.NoiTruLuot, th.NoiTruTien, FillCha, XlFont.Bold);
+            GhiDong(s, r++, "2", "Nội trú (03, 09)", th.NoiTruLuot, th.NoiTruTien, FillCha, XlFont.Bold);
 
             // Tổng cộng
             GhiDong(s, r++, "", "TỔNG CỘNG TOÀN BỆNH VIỆN", th.TongLuot, th.TongTien, XlSheet.FillSum, XlFont.WhiteBold);
@@ -95,9 +95,10 @@ namespace EmrValidation.Excel
             r++;
             s.Note(r++, 4, "Nhiều MA_LOAI_KCB (cách nhau \";\"): lấy mã sau cùng. MA_KHOA ngoại trú và dòng XML3: lấy mã sau cùng.");
             s.Note(r++, 4, "MA_KHOA hồ sơ nội trú (XML1): lấy khoa đầu tiên khác K01, K02 (VD K01;K19;K26 → K19).");
-            s.Note(r++, 4, "Sheet ...NT: nội trú (MA_LOAI_KCB sau cùng = 03), không gồm K01 (KB), K02 (CC).");
-            s.Note(r++, 4, "Sheet ...NGT: ngoại trú (MA_LOAI_KCB sau cùng khác 03), gồm cả KB và CC.");
+            s.Note(r++, 4, "Sheet ...NT: nội trú (MA_LOAI_KCB sau cùng = 03 hoặc 09), không gồm K01 (KB), K02 (CC).");
+            s.Note(r++, 4, "Sheet ...NGT: ngoại trú (MA_LOAI_KCB sau cùng khác 03 và 09), gồm cả KB và CC.");
             s.Note(r++, 4, "Dòng XML3 tính theo hồ sơ (MA_LK) nội trú hoặc ngoại trú; mã khoa ngoài danh mục: KHACNT, KHACNGT.");
+            s.Note(r++, 4, "Chi phí nội trú XML3 (trừ dòng khoa K02) tính cho khoa ra viện (XML7 MA_KHOA_RV); không có MA_KHOA_RV thì theo MA_KHOA của dòng.");
             if (bc.NguonCongDon.Count > 0)
             {
                 string ten = string.Join("; ", bc.NguonCongDon.Take(3).Select(f => Path.GetFileName(f)));

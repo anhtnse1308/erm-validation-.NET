@@ -276,8 +276,8 @@ namespace EmrValidation.Rules
         /// Xuất kết quả: &lt;ten_goc&gt;[&lt;timestamp&gt;]_dvkt_icd.xlsx
         /// TONG_HOP có 2 dòng (WARN.DV01, WARN.DV02). Không có sheet CHI_TIET: mỗi mã một sheet
         /// (WARN.DV01, WARN.DV02), mã không có lỗi thì không tạo sheet. Cột mỗi sheet: STT, ROW_EXCEL, MA_LK,
-        /// MÃ CẢNH BÁO, MA_DICH_VU, MA_KT_TT23, TEN_DVKT_TT23, TEN_DVKT_PDG, MA_BENH_CHINH, MA_BENH_KT,
-        /// ICD_REQ / ICD_NEG (DV01: ICD_REQ, DV02: ICD_NEG), MÔ TẢ.
+        /// MA_DICH_VU, TEN_DVKT_PDG, MA_BENH_HIS (MA_BENH_CHINH rồi MA_BENH_KT), ICD_REQ / ICD_NEG
+        /// (DV01: ICD_REQ, DV02: ICD_NEG), MÃ LỖI (DV01: "DVKT thiếu mã bệnh", DV02: "DVKT chống chỉ định").
         /// </summary>
         public static string WriteExcel(string excelFile, IList<GiamDinhError> errors)
         {
@@ -293,16 +293,20 @@ namespace EmrValidation.Rules
                         "DVKT chống chỉ định với mã ICD của hồ sơ (ICD_NEG)"),
                 },
                 "✓ Tất cả DVKT thuộc danh mục đều phù hợp với ICD_REQ và ICD_NEG.",
-                new[] { "STT", "ROW_EXCEL", "MA_LK", "MÃ CẢNH BÁO", "MA_DICH_VU", "MA_KT_TT23", "TEN_DVKT_TT23",
-                        "TEN_DVKT_PDG", "MA_BENH_CHINH", "MA_BENH_KT", "ICD_REQ / ICD_NEG", "MÔ TẢ" },
+                new[] { "STT", "ROW_EXCEL", "MA_LK", "MA_DICH_VU", "TEN_DVKT_PDG", "MA_BENH_HIS",
+                        "ICD_REQ / ICD_NEG", "MÃ LỖI" },
                 (idx, e) =>
                 {
                     var v = (DvktIcdError)e;
-                    return new object[] { idx, v.RowExcel, v.MaLk, v.MaLyDo, v.MaDichVu, v.MaKtTt23, v.TenDvktTt23,
-                                          v.TenDvktPdg, v.MaBenhChinh, v.MaBenhKt,
-                                          v.MaLyDo == MaChongChiDinh ? v.IcdNeg : v.IcdReq, v.MoTa };
+                    // MA_BENH_HIS: MA_BENH_CHINH trước, rồi các mã MA_BENH_KT
+                    string maBenhHis = string.Join("; ", new[] { v.MaBenhChinh, v.MaBenhKt }.Where(x => x.Length > 0));
+                    bool chongChiDinh = v.MaLyDo == MaChongChiDinh;
+                    return new object[] { idx, v.RowExcel, v.MaLk, v.MaDichVu, v.TenDvktPdg, maBenhHis,
+                                          chongChiDinh ? v.IcdNeg : v.IcdReq,
+                                          chongChiDinh ? "DVKT chống chỉ định" : "DVKT thiếu mã bệnh" };
                 },
-                tachSheetTheoMa: true);
+                tachSheetTheoMa: true,
+                cotTinhChieuCao: new[] { 4, 5, 6 });   // chiều cao dòng theo cột dài nhất trong TEN_DVKT_PDG, MA_BENH_HIS, ICD
         }
     }
 }

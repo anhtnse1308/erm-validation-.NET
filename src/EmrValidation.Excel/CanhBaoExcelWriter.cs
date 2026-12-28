@@ -38,6 +38,8 @@ namespace EmrValidation.Excel
         /// tachSheetTheoMa = false: một sheet CHI_TIET chứa lỗi của tất cả các mã.
         /// tachSheetTheoMa = true : không có CHI_TIET; mỗi mã một sheet tên là mã đó (VD WARN.DV01),
         ///                          mã không có lỗi thì không tạo sheet.
+        /// cotTinhChieuCao: chỉ số cột (từ 0) dùng để tính chiều cao dòng (lấy cột có chữ dài nhất);
+        ///                  null hoặc rỗng = dùng cột cuối.
         /// </summary>
         public static string WriteNhieuMa(
             string excelFile,
@@ -48,7 +50,8 @@ namespace EmrValidation.Excel
             string thongDiepOk,
             IList<string> headers,
             Func<int, GiamDinhError, object[]> rowFn,
-            bool tachSheetTheoMa = false)
+            bool tachSheetTheoMa = false,
+            IList<int> cotTinhChieuCao = null)
         {
             var wb = new ClosedXML.Excel.XLWorkbook();
             string nowStr = XlKit.Now();
@@ -83,7 +86,7 @@ namespace EmrValidation.Excel
             // ===== CHI_TIET (hoặc mỗi mã một sheet) =====
             if (!tachSheetTheoMa)
             {
-                GhiChiTiet(wb, "CHI_TIET", errors, headers, rowFn);
+                GhiChiTiet(wb, "CHI_TIET", errors, headers, rowFn, cotTinhChieuCao);
             }
             else
             {
@@ -93,7 +96,7 @@ namespace EmrValidation.Excel
                     foreach (GiamDinhError e in errors)
                         if (e.MaLyDo == ma.Key) rieng.Add(e);
                     if (rieng.Count == 0) continue;
-                    GhiChiTiet(wb, ma.Key, rieng, headers, rowFn);
+                    GhiChiTiet(wb, ma.Key, rieng, headers, rowFn, cotTinhChieuCao);
                 }
             }
 
@@ -108,7 +111,8 @@ namespace EmrValidation.Excel
             string tenSheet,
             IList<GiamDinhError> errors,
             IList<string> headers,
-            Func<int, GiamDinhError, object[]> rowFn)
+            Func<int, GiamDinhError, object[]> rowFn,
+            IList<int> cotTinhChieuCao)
         {
             var ct = new XlSheet(wb.Worksheets.Add(tenSheet), headers);
             for (int ci = 0; ci < headers.Count; ci++) ct.Header(1, ci + 1, headers[ci]);
@@ -125,8 +129,23 @@ namespace EmrValidation.Excel
                                   : h == "MÔ TẢ" ? XlAlign.Top : XlAlign.Left;
                     ct.Cell(r, ci + 1, values[ci], rowFill, XlFont.Data, align);
                 }
-                string last = values[values.Length - 1] as string ?? Convert.ToString(values[values.Length - 1]);
-                ct.RowHeight(r, XlKit.RowHeightFor(last, 25, 14));
+
+                // Chiều cao dòng theo chữ dài nhất trong các cột chỉ định (mặc định: cột cuối)
+                string dai = "";
+                if (cotTinhChieuCao == null || cotTinhChieuCao.Count == 0)
+                {
+                    dai = values[values.Length - 1] as string ?? Convert.ToString(values[values.Length - 1]);
+                }
+                else
+                {
+                    foreach (int c in cotTinhChieuCao)
+                    {
+                        if (c < 0 || c >= values.Length) continue;
+                        string s = values[c] as string ?? Convert.ToString(values[c]);
+                        if (s != null && s.Length > dai.Length) dai = s;
+                    }
+                }
+                ct.RowHeight(r, XlKit.RowHeightFor(dai, 25, 14));
             }
             ct.Finish(1);
             ct.RowHeight(1, 28);
